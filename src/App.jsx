@@ -2,35 +2,28 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Upload, FileBox, Clock, Users, List, Printer, BookOpen, AlertCircle, Info, LogOut, Lock, Phone, Key, Plus, X, FileText, Camera, Image as ImageIcon, ExternalLink, Download, Check, CheckCircle2, Trash2, Minus } from 'lucide-react';
 
 // =====================================================================
-// 💡 Firebase 初始化設定
+// 💡 Firebase 真正上線版設定 (已為您填入真實鎖匙，移除測試沙盒代碼)
 // =====================================================================
 import { initializeApp } from "firebase/app";
-import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, collection, onSnapshot, doc, setDoc, deleteDoc } from 'firebase/firestore';
 
-// 💡 自動環境偵測機制：系統會判斷目前是在「測試沙盒」還是「正式環境」
-const isSandbox = typeof __firebase_config !== 'undefined';
-const firebaseConfig = isSandbox ? JSON.parse(__firebase_config) : {
-  // 👇 部署到 Netlify 時，請將你在 Firebase 拿到的 Config 貼在這裡 👇
-  apiKey: "AIzaSy_你的_API_KEY_在這裡",
-  authDomain: "你的_PROJECT_ID.firebaseapp.com",
-  projectId: "你的_PROJECT_ID",
-  storageBucket: "你的_PROJECT_ID.appspot.com",
-  messagingSenderId: "你的_SENDER_ID",
-  appId: "1:你的_APP_ID:web:abcdefg"
+const firebaseConfig = {
+  apiKey: "AIzaSyCxs3vXfvzpePBCLq_Q4GpJ144Aa_W9ECs",
+  authDomain: "bgca-mfc-3d.firebaseapp.com",
+  projectId: "bgca-mfc-3d",
+  storageBucket: "bgca-mfc-3d.firebasestorage.app",
+  messagingSenderId: "364911301330",
+  appId: "1:364911301330:web:f73ed3ba974e7969e9d30b",
+  measurementId: "G-V538ZPXH7B"
 };
 
-// 1. 建立 Firebase App 實例
 const app = initializeApp(firebaseConfig);
-
-// 2. 定義 auth 與 db
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-// 根據環境自動切換資料庫路徑 (確保測試環境與正式環境皆可運行)
-const colPath = (name) => {
-  return typeof __app_id !== 'undefined' ? `artifacts/${__app_id}/public/data/${name}` : name;
-};
+// 正式版：直接指向根目錄集合
+const colPath = (name) => name;
 
 export default function App() {
   const [fbUser, setFbUser] = useState(null);
@@ -67,9 +60,9 @@ export default function App() {
   const imageInputRef = useRef(null);
 
   // =====================================================================
-  // 👇 你的 Google Form 連結 👇
+  // 👇 您的 Google Form 連結 (已自動填入) 👇
   // =====================================================================
-  const GOOGLE_FORM_UPLOAD_LINK = "https://forms.gle/your_google_form_link_here"; 
+  const GOOGLE_FORM_UPLOAD_LINK = "https://forms.gle/vKuz7SxM4zn7uFEx7"; 
   // =====================================================================
 
   const showToast = (message, type = 'info') => {
@@ -77,15 +70,11 @@ export default function App() {
     setTimeout(() => setToast({ show: false, message: '', type: 'info' }), 4000);
   };
 
-  // 1. 處理系統認證
+  // 1. 處理系統認證 (正式版：直接使用匿名登入)
   useEffect(() => {
     const initAuth = async () => {
       try {
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
-        }
+        await signInAnonymously(auth);
       } catch (err) {
         console.error("Auth Error:", err);
         setAuthError(err.message);
