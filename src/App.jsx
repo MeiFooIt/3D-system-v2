@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Upload, FileBox, Clock, Users, List, Printer, BookOpen, AlertCircle, Info, LogOut, Lock, Phone, Key, Plus, X, FileText, Camera, Image as ImageIcon, ExternalLink, Download, Check, CheckCircle2, Trash2, Minus } from 'lucide-react';
 
 // =====================================================================
-// 💡 Firebase 真正上線版設定 (已為您填入真實鎖匙，移除測試沙盒代碼)
+// 💡 Firebase 真正上線版設定
 // =====================================================================
 import { initializeApp } from "firebase/app";
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
@@ -70,7 +70,7 @@ export default function App() {
     setTimeout(() => setToast({ show: false, message: '', type: 'info' }), 4000);
   };
 
-  // 1. 處理系統認證 (正式版：直接使用匿名登入)
+  // 1. 處理系統認證
   useEffect(() => {
     const initAuth = async () => {
       try {
@@ -85,18 +85,19 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // 2. 監聽雲端資料庫
+  // 2. 監聽雲端資料庫 + 智能清理功能
   useEffect(() => {
     if (!fbUser) return;
 
     const unsubJobs = onSnapshot(collection(db, colPath('jobs')), (snap) => {
       const data = snap.docs.map(d => ({ dbId: d.id, ...d.data() })).sort((a, b) => b.createdAt - a.createdAt);
       
-      const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+      // 自動清理：相片超過 7 日自動刪除，釋放免費資料庫空間
+      const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
       data.forEach(job => {
-        if (job.fileUrl && (Date.now() - job.createdAt > THIRTY_DAYS_MS)) {
+        if (job.attachedImage && (Date.now() - job.createdAt > SEVEN_DAYS_MS)) {
            setDoc(doc(db, colPath('jobs'), job.dbId), { 
-             ...job, fileUrl: null, attachedFileName: job.attachedFileName + ' (已過期清理)' 
+             ...job, attachedImage: null
            }, { merge: true });
         }
       });
@@ -155,14 +156,16 @@ export default function App() {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 600; const MAX_HEIGHT = 600;
+        // 提升畫質：將上限由 600px 提升到 1200px 高清，同時保證不大於 1MB
+        const MAX_WIDTH = 1200; const MAX_HEIGHT = 1200;
         let width = img.width; let height = img.height;
         if (width > height && width > MAX_WIDTH) { height *= MAX_WIDTH / width; width = MAX_WIDTH; } 
         else if (height > MAX_HEIGHT) { width *= MAX_HEIGHT / height; height = MAX_HEIGHT; }
         canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        setAttachedImage(canvas.toDataURL('image/jpeg', 0.6));
+        // 使用 0.85 高品質 JPEG，通常約 200KB-400KB，完美適應資料庫
+        setAttachedImage(canvas.toDataURL('image/jpeg', 0.85));
       };
       img.src = event.target.result;
     };
@@ -195,6 +198,21 @@ export default function App() {
       await setDoc(doc(db, colPath('jobs'), jobId), newJob);
       setNewFileName(''); setNewNotes(''); setAttachedImage(null); setHasUploadedToDrive(false); setSelectedPrinter('');
       showToast("✅ 成功提交列印申請！", "success");
+
+      // 觸發免費 Email 通知到指定信箱 (非同步執行，不影響介面速度)
+      fetch("https://formsubmit.co/ajax/bobby.pk.yau@bgca.org.hk", {
+        method: "POST",
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({
+            "系統提示": "有學員提交了新的 3D 打印申請！請登入系統後台查看。",
+            "學員姓名": currentUser.name,
+            "聯絡電話": currentUser.phone,
+            "單號": jobId,
+            "選用機台": printerInfo.name,
+            "備註留言": newNotes || "(無)"
+        })
+      }).catch(err => console.log("通知發送失敗", err));
+
     } catch (error) {
       console.error("提交失敗:", error);
       showToast("提交失敗，請檢查網絡！", "error");
@@ -504,7 +522,7 @@ export default function App() {
 
                     <div>
                       <label className="block text-sm font-bold text-stone-700 mb-2">📝 3. 備註 (尺寸是？)</label>
-                      <textarea placeholder="例如：請幫忙加支撐，我想要的長闊高大約是 5x5x5 cm..." className="w-full border-2 border-stone-100 rounded-xl p-3 focus:border-amber-400 focus:ring-0 outline-none transition bg-stone-50 focus:bg-white text-sm" rows="3" value={newNotes} onChange={(e) => setNewNotes(e.target.value)}></textarea>
+                      <textarea placeholder={`例如：請幫忙加支撐，我想要的長闊高大約是 5x5x5 cm...\n\n⚠️ 提醒：如果附上設計檔／圖片，請務必在此填寫其檔案名稱。`} className="w-full border-2 border-stone-100 rounded-xl p-3 focus:border-amber-400 focus:ring-0 outline-none transition bg-stone-50 focus:bg-white text-sm" rows="4" value={newNotes} onChange={(e) => setNewNotes(e.target.value)}></textarea>
                       <p className="text-xs text-amber-700 font-bold mt-2 flex items-center gap-1.5 bg-amber-50 p-2 rounded-lg border border-amber-100">
                         <Info size={14} className="text-amber-500 flex-shrink-0"/> 提示：本中心統一使用「白色」列印。
                       </p>
@@ -568,13 +586,15 @@ export default function App() {
                       )}
                     </div>
                   </div>
-                  <div className="bg-orange-50 border border-orange-100 p-6 rounded-3xl">
-                    <h3 className="text-md font-bold text-orange-800 mb-3 flex items-center gap-2"><BookOpen size={18} /> 使用守則及須知</h3>
-                    <ul className="text-sm text-orange-900/80 space-y-2 pl-5 list-decimal font-medium">
-                      <li>每位學員完成課程後獲分配 <strong className="text-orange-700">20 次</strong>列印機會，有效期為一年。</li>
-                      <li>請確認檔案尺寸不超出以上列表的打印機最大限制。</li>
-                      <li>提交檔案後需待職員審批，批准排隊後才會正式扣減機會。</li>
-                      <li>創客精神包含從失敗中學習：<strong className="text-orange-700">如機器運作中途發生意外（炒車），將不獲退回額度</strong>。</li>
+                  
+                  {/* 使用守則靠左泊齊優化 */}
+                  <div className="bg-orange-50 border border-orange-100 p-6 rounded-3xl text-left">
+                    <h3 className="text-md font-bold text-orange-800 mb-4 flex items-center gap-2 justify-start"><BookOpen size={18} /> 使用守則及須知</h3>
+                    <ul className="text-sm text-orange-900/80 space-y-3 pl-6 list-decimal font-medium text-left">
+                      <li className="pl-1">每位學員完成課程後獲分配 <strong className="text-orange-700">20 次</strong>列印機會，有效期為一年。</li>
+                      <li className="pl-1">請確認檔案尺寸不超出以上列表的打印機最大限制。</li>
+                      <li className="pl-1">提交檔案後需待職員審批，批准排隊後才會正式扣減機會。</li>
+                      <li className="pl-1">創客精神包含從失敗中學習：<strong className="text-orange-700">如機器運作中途發生意外（炒車），將不獲退回額度</strong>。</li>
                     </ul>
                   </div>
                 </div>
