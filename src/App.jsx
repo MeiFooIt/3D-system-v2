@@ -92,15 +92,17 @@ export default function App() {
     const unsubJobs = onSnapshot(collection(db, colPath('jobs')), (snap) => {
       const data = snap.docs.map(d => ({ dbId: d.id, ...d.data() })).sort((a, b) => b.createdAt - a.createdAt);
       
-      // 自動清理：相片超過 7 日自動刪除，釋放免費資料庫空間
-      const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-      data.forEach(job => {
-        if (job.attachedImage && (Date.now() - job.createdAt > SEVEN_DAYS_MS)) {
-           setDoc(doc(db, colPath('jobs'), job.dbId), { 
-             ...job, attachedImage: null
-           }, { merge: true });
-        }
-      });
+      // 自動清理：相片超過 30 日自動刪除，釋放免費資料庫空間
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+data.forEach(job => {
+  if (job.attachedImage && (Date.now() - job.createdAt > THIRTY_DAYS_MS)) {
+     setDoc(doc(db, colPath('jobs'), job.dbId), { 
+       ...job, 
+       attachedImage: null,
+       notes: (job.notes || "") + "\n\n[系統提示：圖片已按 30 日機制自動清理，以釋放空間]" 
+     }, { merge: true });
+  }
+});
       setJobs(data);
     }, (error) => console.error(error));
 
