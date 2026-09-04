@@ -504,15 +504,24 @@ data.forEach(job => {
                             <Camera size={18} className="text-blue-600"/> 點擊拍攝 或 選擇相片
                           </button>
                           <input type="file" ref={imageInputRef} className="hidden" accept="image/*" capture="environment" onChange={handleImageChange} />
+                          
+                          {/* 🟢 新增的 WhatsApp 溫馨提示框 */}
+                          <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-800 shadow-sm">
+                            <p className="font-bold flex items-center gap-1 mb-1">📱 雙重確認提示：</p>
+                            <p className="text-xs mb-2">上載相片後，請同時將相片 WhatsApp 傳送給 Bobby Sir (62632108)，方便跟進細節。</p>
+                            <a href="https://wa.me/85262632108" target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center w-full bg-emerald-600 text-white font-bold py-2 rounded-lg hover:bg-emerald-700 transition">
+                              💬 點擊快速打開 WhatsApp
+                            </a>
+                          </div>
+
                           {attachedImage && (
-                            <div className="mt-3 relative group w-fit mx-auto">
+                            <div className="mt-4 relative group w-fit mx-auto">
                               <img src={attachedImage} alt="Preview" className="w-32 h-32 object-cover rounded-xl border-2 border-stone-200 shadow-sm" />
                               <button type="button" onClick={() => setAttachedImage(null)} className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 shadow hover:bg-red-600 transition"><X size={14}/></button>
                             </div>
                           )}
                         </div>
                       )}
-                    </div>
 
                     <div className="bg-stone-50 border border-stone-200 p-4 rounded-xl">
                       <label className="block text-sm font-bold text-stone-700 mb-2">🖨️ 2. 想使用哪一部機？</label>
