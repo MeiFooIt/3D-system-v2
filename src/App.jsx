@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Upload, FileBox, Clock, Users, List, Printer, BookOpen, AlertCircle, Info, LogOut, Phone, Key, Plus, X, FileText, Camera, Image as ImageIcon, ExternalLink, Download, Check, CheckCircle2, Trash2, Minus, Box } from 'lucide-react';
+import { Upload, FileBox, Clock, Users, List, Printer, BookOpen, AlertCircle, Info, LogOut, Phone, Key, Mail, Plus, X, FileText, Camera, Image as ImageIcon, ExternalLink, Download, Check, CheckCircle2, Trash2, Minus, Box } from 'lucide-react';
 
 // =====================================================================
-// 💡 Firebase 真正上線版設定
+// 💡 Firebase 真正上線版設定（已升級 Email/Password 資安認證）
 // =====================================================================
 import { initializeApp } from "firebase/app";
-import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import { getAuth, signInAnonymously, signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, collection, onSnapshot, doc, setDoc, deleteDoc } from 'firebase/firestore';
 
 const firebaseConfig = {
@@ -31,6 +31,9 @@ export default function App() {
   const [authState, setAuthState] = useState('guest'); 
   const [loginMode, setLoginMode] = useState(null); 
   const [loginInput, setLoginInput] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState('');
 
   const [currentUser, setCurrentUser] = useState(null);
@@ -65,18 +68,23 @@ export default function App() {
     setTimeout(() => setToast({ show: false, message: '', type: 'info' }), 4000);
   };
 
-  // 1. 處理系統認證
+  // 1. 處理系統認證：若已登入職員帳號則自動進入後台，否則使用匿名連線供學員使用
   useEffect(() => {
-    const initAuth = async () => {
-      try {
-        await signInAnonymously(auth);
-      } catch (err) {
-        console.error("Auth Error:", err);
-        setAuthError(err.message);
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        setFbUser(user);
+        if (!user.isAnonymous) {
+          setAuthState('admin');
+        }
+      } else {
+        try {
+          await signInAnonymously(auth);
+        } catch (err) {
+          console.error("Auth Error:", err);
+          setAuthError(err.message);
+        }
       }
-    };
-    initAuth();
-    const unsubscribe = onAuthStateChanged(auth, setFbUser);
+    });
     return () => unsubscribe();
   }, []);
 
@@ -89,7 +97,6 @@ export default function App() {
       
       const FIFTEEN_DAYS_MS = 15 * 24 * 60 * 60 * 1000;
       data.forEach(job => {
-        // 當任務狀態為「已完成」且距離完成時間超過 15 日，自動清空圖片釋放 1GB 空間
         if (job.attachedImage && job.status === 'completed' && job.completedAt && (Date.now() - job.completedAt > FIFTEEN_DAYS_MS)) {
           setDoc(doc(db, colPath('jobs'), job.dbId), { 
             ...job, 
@@ -107,16 +114,16 @@ export default function App() {
     }, (error) => console.error(error));
 
     const unsubPrinters = onSnapshot(collection(db, colPath('printers')), (snap) => {
-      if (snap.empty) {
+      if (!snap.empty) {
+        const data = snap.docs.map(d => ({ dbId: d.id, ...d.data() })).sort((a, b) => a.id.localeCompare(b.id));
+        setPrinters(data);
+      } else if (!fbUser.isAnonymous) {
         const initialPrinters = [
           { id: 'P1', name: '1號機', model: 'Bambu Lab P1S', size: '256 x 256 x 256 mm', status: 'available' },
           { id: 'P2', name: '2號機', model: 'Flashforge Adventurer 3 Series', size: '150 x 150 x 150 mm', status: 'printing' },
           { id: 'P3', name: '3號機', model: 'Flashforge Adventurer 3 Series', size: '150 x 150 x 150 mm', status: 'maintenance' }
         ];
         initialPrinters.forEach(p => setDoc(doc(db, colPath('printers'), p.id), p));
-      } else {
-        const data = snap.docs.map(d => ({ dbId: d.id, ...d.data() })).sort((a, b) => a.id.localeCompare(b.id));
-        setPrinters(data);
       }
     }, (error) => console.error(error));
 
@@ -130,20 +137,49 @@ export default function App() {
     }
   }, [students, authState]);
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
     setLoginError('');
     if (loginMode === 'adminLogin') {
-      if (loginInput === '9698') { setAuthState('admin'); setLoginMode(null); setLoginInput(''); showToast('✅ 成功登入管理員系統', 'success'); } 
-      else { setLoginError('❌ 職員密碼錯誤'); }
+      if (!adminEmail.trim() || !adminPassword) {
+        setLoginError('❌ 請輸入職員電郵及密碼');
+        return;
+      }
+      setIsLoggingIn(true);
+      try {
+        await signInWithEmailAndPassword(auth, adminEmail.trim(), adminPassword);
+        setAuthState('admin');
+        setLoginMode(null);
+        setAdminPassword('');
+        showToast('✅ 成功通過 Firebase 安全認證登入', 'success');
+      } catch (err) {
+        console.error("Admin Login Error:", err);
+        setLoginError('❌ 職員電郵或密碼錯誤');
+      } finally {
+        setIsLoggingIn(false);
+      }
     } else if (loginMode === 'userLogin') {
-      const student = students.find(s => s.phone === loginInput);
-      if (student) { setCurrentUser(student); setAuthState('user'); setLoginMode(null); setLoginInput(''); showToast(`歡迎回來，${student.name}`, 'success'); } 
-      else { setLoginError('❌ 找不到此電話號碼，請向職員查詢。'); }
+      const student = students.find(s => s.phone === loginInput.trim());
+      if (student) {
+        setCurrentUser(student);
+        setAuthState('user');
+        setLoginMode(null);
+        setLoginInput('');
+        showToast(`歡迎回來，${student.name}`, 'success');
+      } else {
+        setLoginError('❌ 找不到此電話號碼，請向職員查詢。');
+      }
     }
   };
 
-  const handleLogout = () => { setAuthState('guest'); setCurrentUser(null); };
+  const handleLogout = async () => {
+    if (authState === 'admin') {
+      await signOut(auth); // 登出職員帳號後，onAuthStateChanged 會自動切回匿名連線
+    }
+    setAuthState('guest');
+    setCurrentUser(null);
+    showToast('已安全登出', 'info');
+  };
 
   // 智能圖片壓縮（解決 iPad 高清相片超過 Firestore 1MB 限制導致失敗的問題）
   const handleImageChange = (e) => {
@@ -164,7 +200,6 @@ export default function App() {
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
 
-        // 自動調整壓縮率，確保 Base64 字串安全低於 750KB（Firestore 單筆上限為 1MB）
         const MAX_CHARS = 750000;
         let quality = 0.8;
         let dataUrl = canvas.toDataURL('image/jpeg', quality);
@@ -269,7 +304,6 @@ export default function App() {
     setBatchInput(''); showToast(`✅ 成功批量新增 ${successCount} 名學員！`, 'success');
   };
 
-  // 匯出學員名單成 Excel (CSV) 備份
   const handleExportStudentsCSV = () => {
     if (students.length === 0) { showToast("暫無學員資料可匯出", "info"); return; }
     const headers = ["學員姓名", "電話號碼", "剩餘Quota", "到期日"];
@@ -302,7 +336,6 @@ export default function App() {
 
   const changeJobStatus = async (job, newStatus) => {
     const updatedJob = { ...job, status: newStatus };
-    // 記錄完成打印的時間，作為 15 日後自動清理相片的起算點
     if (newStatus === 'completed') {
       updatedJob.completedAt = Date.now();
     }
@@ -383,26 +416,60 @@ export default function App() {
               </div>
             ) : (
               <form onSubmit={handleLogin} className="space-y-4 text-left animate-in fade-in zoom-in duration-200">
-                <div>
-                  <label className="block text-sm font-bold text-stone-700 mb-2">
-                    {loginMode === 'adminLogin' ? '輸入職員專用密碼' : '輸入登記電話號碼'}
-                  </label>
-                  <div className="relative">
-                    {loginMode === 'adminLogin' ? <Key size={18} className="absolute left-3 top-3.5 text-stone-400" /> : <Phone size={18} className="absolute left-3 top-3.5 text-stone-400" />}
-                    <input 
-                      type={loginMode === 'adminLogin' ? 'password' : 'tel'}
-                      className="w-full border-2 border-stone-200 rounded-xl py-3 pl-10 pr-4 outline-none focus:border-amber-500 transition"
-                      placeholder={loginMode === 'adminLogin' ? '請輸入密碼' : '例如: 98765432'}
-                      value={loginInput}
-                      onChange={(e) => setLoginInput(e.target.value)}
-                      autoFocus
-                    />
+                {loginMode === 'adminLogin' ? (
+                  <>
+                    <div>
+                      <label className="block text-sm font-bold text-stone-700 mb-2">職員電郵</label>
+                      <div className="relative">
+                        <Mail size={18} className="absolute left-3 top-3.5 text-stone-400" />
+                        <input 
+                          type="email"
+                          required
+                          className="w-full border-2 border-stone-200 rounded-xl py-3 pl-10 pr-4 outline-none focus:border-amber-500 transition"
+                          placeholder="例如: bobby.pk.yau@bgca.org.hk"
+                          value={adminEmail}
+                          onChange={(e) => setAdminEmail(e.target.value)}
+                          autoFocus
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-bold text-stone-700 mb-2">職員密碼</label>
+                      <div className="relative">
+                        <Key size={18} className="absolute left-3 top-3.5 text-stone-400" />
+                        <input 
+                          type="password"
+                          required
+                          className="w-full border-2 border-stone-200 rounded-xl py-3 pl-10 pr-4 outline-none focus:border-amber-500 transition"
+                          placeholder="請輸入密碼"
+                          value={adminPassword}
+                          onChange={(e) => setAdminPassword(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label className="block text-sm font-bold text-stone-700 mb-2">輸入登記電話號碼</label>
+                    <div className="relative">
+                      <Phone size={18} className="absolute left-3 top-3.5 text-stone-400" />
+                      <input 
+                        type="tel"
+                        className="w-full border-2 border-stone-200 rounded-xl py-3 pl-10 pr-4 outline-none focus:border-amber-500 transition"
+                        placeholder="例如: 98765432"
+                        value={loginInput}
+                        onChange={(e) => setLoginInput(e.target.value)}
+                        autoFocus
+                      />
+                    </div>
                   </div>
-                  {loginError && <p className="text-red-500 text-sm font-bold mt-2">{loginError}</p>}
-                </div>
+                )}
+                {loginError && <p className="text-red-500 text-sm font-bold mt-2">{loginError}</p>}
                 <div className="flex gap-2">
                   <button type="button" onClick={() => {setLoginMode(null); setLoginError('');}} className="flex-1 bg-stone-100 text-stone-600 font-bold py-3 rounded-xl hover:bg-stone-200 transition">返回</button>
-                  <button type="submit" className="flex-1 bg-amber-500 text-white font-bold py-3 rounded-xl hover:bg-amber-600 transition shadow-sm">登入</button>
+                  <button type="submit" disabled={isLoggingIn} className="flex-1 bg-amber-500 text-white font-bold py-3 rounded-xl hover:bg-amber-600 transition shadow-sm disabled:bg-stone-300">
+                    {isLoggingIn ? '驗證中...' : '登入'}
+                  </button>
                 </div>
               </form>
             )}
@@ -426,7 +493,7 @@ export default function App() {
           <div className="flex items-center gap-4 flex-shrink-0">
             <div className="hidden md:block text-right">
               <p className="text-xs text-stone-500 font-bold">登入身份</p>
-              <p className="text-sm font-extrabold text-stone-800">{authState === 'admin' ? '系統管理員' : currentUser?.name}</p>
+              <p className="text-sm font-extrabold text-stone-800">{authState === 'admin' ? (fbUser?.email || '系統管理員') : currentUser?.name}</p>
             </div>
             <button onClick={handleLogout} className="flex items-center gap-2 bg-stone-100 text-stone-600 px-3 sm:px-4 py-2 rounded-full text-sm font-bold hover:bg-stone-200 transition">
               <LogOut size={16} /> <span className="hidden sm:inline">登出</span>
