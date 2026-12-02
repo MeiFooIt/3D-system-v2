@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Upload, FileBox, Clock, Users, List, Printer, BookOpen, AlertCircle, Info, LogOut, Lock, Phone, Key, Plus, X, FileText, Camera, Image as ImageIcon, ExternalLink, Download, Check, CheckCircle2, Trash2, Minus } from 'lucide-react';
+import { Upload, FileBox, Clock, Users, List, Printer, BookOpen, AlertCircle, Info, LogOut, Phone, Key, Plus, X, FileText, Camera, Image as ImageIcon, ExternalLink, Download, Check, CheckCircle2, Trash2, Minus, Box } from 'lucide-react';
 
 // =====================================================================
 // 💡 Firebase 真正上線版設定
@@ -22,7 +22,6 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-// 正式版：直接指向根目錄集合
 const colPath = (name) => name;
 
 export default function App() {
@@ -59,11 +58,7 @@ export default function App() {
 
   const imageInputRef = useRef(null);
 
-  // =====================================================================
-  // 👇 您的 Google Form 連結 (已自動填入) 👇
-  // =====================================================================
   const GOOGLE_FORM_UPLOAD_LINK = "https://forms.gle/vKuz7SxM4zn7uFEx7"; 
-  // =====================================================================
 
   const showToast = (message, type = 'info') => {
     setToast({ show: true, message, type });
@@ -85,24 +80,24 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // 2. 監聽雲端資料庫 + 智能清理功能
+  // 2. 監聽雲端資料庫 + 完成打印 15 日後自動清理圖片
   useEffect(() => {
     if (!fbUser) return;
 
     const unsubJobs = onSnapshot(collection(db, colPath('jobs')), (snap) => {
       const data = snap.docs.map(d => ({ dbId: d.id, ...d.data() })).sort((a, b) => b.createdAt - a.createdAt);
       
-      // 自動清理：相片超過 30 日自動刪除，釋放免費資料庫空間
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-data.forEach(job => {
-  if (job.attachedImage && (Date.now() - job.createdAt > THIRTY_DAYS_MS)) {
-     setDoc(doc(db, colPath('jobs'), job.dbId), { 
-       ...job, 
-       attachedImage: null,
-       notes: (job.notes || "") + "\n\n[系統提示：圖片已按 30 日機制自動清理，以釋放空間]" 
-     }, { merge: true });
-  }
-});
+      const FIFTEEN_DAYS_MS = 15 * 24 * 60 * 60 * 1000;
+      data.forEach(job => {
+        // 當任務狀態為「已完成」且距離完成時間超過 15 日，自動清空圖片釋放 1GB 空間
+        if (job.attachedImage && job.status === 'completed' && job.completedAt && (Date.now() - job.completedAt > FIFTEEN_DAYS_MS)) {
+          setDoc(doc(db, colPath('jobs'), job.dbId), { 
+            ...job, 
+            attachedImage: null,
+            notes: (job.notes || "") + "\n\n[系統提示：圖片已於完成打印 15 日後自動清理，以釋放空間]" 
+          }, { merge: true });
+        }
+      });
       setJobs(data);
     }, (error) => console.error(error));
 
@@ -150,6 +145,7 @@ data.forEach(job => {
 
   const handleLogout = () => { setAuthState('guest'); setCurrentUser(null); };
 
+  // 智能圖片壓縮（解決 iPad 高清相片超過 Firestore 1MB 限制導致失敗的問題）
   const handleImageChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -158,17 +154,27 @@ data.forEach(job => {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        // 提升畫質：將上限由 600px 提升到 1200px 高清，同時保證不大於 1MB
-        const MAX_WIDTH = 1200; const MAX_HEIGHT = 1200;
-        let width = img.width; let height = img.height;
-        if (width > height && width > MAX_WIDTH) { height *= MAX_WIDTH / width; width = MAX_WIDTH; } 
-        else if (height > MAX_HEIGHT) { width *= MAX_HEIGHT / height; height = MAX_HEIGHT; }
-        canvas.width = width; canvas.height = height;
+        const MAX_DIM = 1000;
+        let width = img.width;
+        let height = img.height;
+        if (width > height && width > MAX_DIM) { height *= MAX_DIM / width; width = MAX_DIM; } 
+        else if (height > MAX_DIM) { width *= MAX_DIM / height; height = MAX_DIM; }
+        canvas.width = width;
+        canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        // 使用 0.85 高品質 JPEG，通常約 200KB-400KB，完美適應資料庫
-        setAttachedImage(canvas.toDataURL('image/jpeg', 0.85));
+
+        // 自動調整壓縮率，確保 Base64 字串安全低於 750KB（Firestore 單筆上限為 1MB）
+        const MAX_CHARS = 750000;
+        let quality = 0.8;
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        while (dataUrl.length > MAX_CHARS && quality > 0.25) {
+          quality -= 0.15;
+          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+        setAttachedImage(dataUrl);
       };
+      img.onerror = () => showToast("❌ 圖片讀取失敗，請嘗試重新拍攝或選擇其他相片", "error");
       img.src = event.target.result;
     };
     reader.readAsDataURL(file);
@@ -178,6 +184,7 @@ data.forEach(job => {
   const handleUpload = async (e) => {
     e.preventDefault();
     if (submissionType === 'link' && !newFileName.trim()) { showToast("請貼上模型連結！", "error"); return; }
+    if (submissionType === 'tinkercad' && !newFileName.trim()) { showToast("請填寫 Tinkercad 作品名稱！", "error"); return; }
     if (submissionType === 'upload' && !hasUploadedToDrive) { showToast("請先確認您已成功上傳檔案至 Google Form！", "error"); return; }
     if (submissionType === 'image' && !attachedImage) { showToast("請拍攝或選擇一張相片！", "error"); return; }
     if (!selectedPrinter) { showToast("請選擇你想使用的打印機！", "error"); return; }
@@ -189,6 +196,7 @@ data.forEach(job => {
       const jobId = `JOB-${Math.floor(Math.random() * 10000)}`;
       let submissionInfo = '';
       if (submissionType === 'link') submissionInfo = newFileName;
+      else if (submissionType === 'tinkercad') submissionInfo = newFileName;
       else if (submissionType === 'upload') submissionInfo = "已上傳檔案至 Google Drive";
       
       const newJob = {
@@ -201,7 +209,6 @@ data.forEach(job => {
       setNewFileName(''); setNewNotes(''); setAttachedImage(null); setHasUploadedToDrive(false); setSelectedPrinter('');
       showToast("✅ 成功提交列印申請！", "success");
 
-      // 觸發免費 Email 通知到指定信箱 (非同步執行，不影響介面速度)
       fetch("https://formsubmit.co/ajax/bobby.pk.yau@bgca.org.hk", {
         method: "POST",
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -210,6 +217,7 @@ data.forEach(job => {
             "學員姓名": currentUser.name,
             "聯絡電話": currentUser.phone,
             "單號": jobId,
+            "提交方式": submissionType === 'tinkercad' ? `Tinkercad 設計 (${submissionInfo})` : submissionType,
             "選用機台": printerInfo.name,
             "備註留言": newNotes || "(無)"
         })
@@ -217,7 +225,7 @@ data.forEach(job => {
 
     } catch (error) {
       console.error("提交失敗:", error);
-      showToast("提交失敗，請檢查網絡！", "error");
+      showToast("提交失敗，請檢查網絡或稍後再試！", "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -261,6 +269,23 @@ data.forEach(job => {
     setBatchInput(''); showToast(`✅ 成功批量新增 ${successCount} 名學員！`, 'success');
   };
 
+  // 匯出學員名單成 Excel (CSV) 備份
+  const handleExportStudentsCSV = () => {
+    if (students.length === 0) { showToast("暫無學員資料可匯出", "info"); return; }
+    const headers = ["學員姓名", "電話號碼", "剩餘Quota", "到期日"];
+    const rows = students.map(s => [s.name, s.phone, s.quota, s.expiry]);
+    const csvContent = "\uFEFF" + [headers, ...rows].map(e => e.join(",")).join("\n");
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", `BGCA_3D學員名單備份_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast("✅ 已下載學員名單 CSV 備份！", "success");
+  };
+
   const handleAdjustQuota = async (student, change) => {
     const newQuota = Math.max(0, student.quota + change);
     await setDoc(doc(db, colPath('students'), student.id), { ...student, quota: newQuota });
@@ -276,7 +301,12 @@ data.forEach(job => {
   };
 
   const changeJobStatus = async (job, newStatus) => {
-    await setDoc(doc(db, colPath('jobs'), job.dbId), { ...job, status: newStatus });
+    const updatedJob = { ...job, status: newStatus };
+    // 記錄完成打印的時間，作為 15 日後自動清理相片的起算點
+    if (newStatus === 'completed') {
+      updatedJob.completedAt = Date.now();
+    }
+    await setDoc(doc(db, colPath('jobs'), job.dbId), updatedJob);
     const student = students.find(s => s.phone === job.userPhone);
     if (!student) return;
     if (job.status === 'pending' && newStatus === 'approved') await setDoc(doc(db, colPath('students'), student.id), { ...student, quota: student.quota - 1 });
@@ -457,9 +487,13 @@ data.forEach(job => {
                     <div>
                       <label className="block text-sm font-bold text-stone-700 mb-3">1. 選擇提供模型的方式</label>
                       <div className="flex flex-col gap-2">
-                        <button type="button" onClick={() => setSubmissionType('link')} className={`p-3 rounded-xl border-2 text-left text-sm font-bold transition flex items-center justify-between ${submissionType === 'link' ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-stone-100 bg-stone-50 text-stone-600 hover:border-stone-200'}`}>
+                        <button type="button" onClick={() => { setSubmissionType('link'); setNewFileName(''); }} className={`p-3 rounded-xl border-2 text-left text-sm font-bold transition flex items-center justify-between ${submissionType === 'link' ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-stone-100 bg-stone-50 text-stone-600 hover:border-stone-200'}`}>
                           <span className="flex items-center gap-2">🔗 網上模型連結</span>
                           {submissionType === 'link' && <CheckCircle2 size={18} className="text-amber-500"/>}
+                        </button>
+                        <button type="button" onClick={() => { setSubmissionType('tinkercad'); setNewFileName(''); }} className={`p-3 rounded-xl border-2 text-left text-sm font-bold transition flex items-center justify-between ${submissionType === 'tinkercad' ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-stone-100 bg-stone-50 text-stone-600 hover:border-stone-200'}`}>
+                          <span className="flex items-center gap-2">🧊 Tinkercad 設計</span>
+                          {submissionType === 'tinkercad' && <CheckCircle2 size={18} className="text-amber-500"/>}
                         </button>
                         <button type="button" onClick={() => setSubmissionType('upload')} className={`p-3 rounded-xl border-2 text-left text-sm font-bold transition flex items-center justify-between ${submissionType === 'upload' ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-stone-100 bg-stone-50 text-stone-600 hover:border-stone-200'}`}>
                           <span className="flex items-center gap-2">📁 上傳 3D 檔案 (支援大檔)</span>
@@ -477,6 +511,12 @@ data.forEach(job => {
                         <div className="animate-in fade-in">
                           <label className="block text-xs font-bold text-stone-500 mb-2">請貼上模型連結</label>
                           <input type="text" placeholder="如：Thingiverse 網址..." className="w-full border border-stone-200 rounded-lg py-2 px-3 focus:border-amber-400 focus:ring-0 outline-none transition text-sm" value={newFileName} onChange={(e) => setNewFileName(e.target.value)} />
+                        </div>
+                      )}
+                      {submissionType === 'tinkercad' && (
+                        <div className="animate-in fade-in">
+                          <label className="block text-xs font-bold text-stone-500 mb-2">請填寫你想打印的 Tinkercad 作品名稱</label>
+                          <input type="text" placeholder="例如：我的恐龍鎖匙扣 / Amazing T-Rex..." className="w-full border border-stone-200 rounded-lg py-2 px-3 focus:border-amber-400 focus:ring-0 outline-none transition text-sm" value={newFileName} onChange={(e) => setNewFileName(e.target.value)} />
                         </div>
                       )}
                       {submissionType === 'upload' && (
@@ -503,9 +543,8 @@ data.forEach(job => {
                            <button type="button" onClick={() => imageInputRef.current.click()} className="w-full bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold py-3 rounded-lg transition flex items-center justify-center gap-2 text-sm border border-stone-200">
                             <Camera size={18} className="text-blue-600"/> 點擊拍攝 或 選擇相片
                           </button>
-                          <input type="file" ref={imageInputRef} className="hidden" accept="image/*" capture="environment" onChange={handleImageChange} />
+                          <input type="file" ref={imageInputRef} className="hidden" accept="image/*" onChange={handleImageChange} />
                           
-                          {/* 🟢 新增的 WhatsApp 溫馨提示框 */}
                           <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-800 shadow-sm">
                             <p className="font-bold flex items-center gap-1 mb-1">📱 雙重確認提示：</p>
                             <p className="text-xs mb-2">上載相片後，請同時將相片 WhatsApp 傳送給 Bobby Sir (62632108)，方便跟進細節。</p>
@@ -522,6 +561,7 @@ data.forEach(job => {
                           )}
                         </div>
                       )}
+                    </div>
 
                     <div className="bg-stone-50 border border-stone-200 p-4 rounded-xl">
                       <label className="block text-sm font-bold text-stone-700 mb-2">🖨️ 2. 想使用哪一部機？</label>
@@ -561,6 +601,7 @@ data.forEach(job => {
                             )}
                             <div className="flex-1 w-full">
                               {job.submissionType === 'link' && <p className="font-bold text-blue-600 break-all text-sm mb-1">{job.fileName}</p>}
+                              {job.submissionType === 'tinkercad' && <p className="text-xs font-bold text-purple-700 bg-purple-100 w-fit px-2.5 py-1 rounded-md mb-2 flex items-center gap-1 border border-purple-200"><Box size={12}/> Tinkercad 作品：{job.fileName}</p>}
                               {job.submissionType === 'upload' && <p className="text-xs font-bold text-emerald-700 bg-emerald-100 w-fit px-2.5 py-1 rounded-md mb-2 flex items-center gap-1 border border-emerald-200"><CheckCircle2 size={12}/> 已上傳至 Google Form</p>}
                               {job.submissionType === 'image' && <p className="font-bold text-stone-700 text-sm mb-1 flex items-center gap-1"><ImageIcon size={14}/> 圖片要求</p>}
                               {job.printerName && <p className="text-xs font-bold text-blue-600 mt-1 flex items-center gap-1 bg-blue-50 w-fit px-2 py-1 rounded border border-blue-100"><Printer size={12}/> 選用：{job.printerName}</p>}
@@ -598,7 +639,6 @@ data.forEach(job => {
                     </div>
                   </div>
                   
-                  {/* 使用守則靠左泊齊優化 */}
                   <div className="bg-orange-50 border border-orange-100 p-6 rounded-3xl text-left">
                     <h3 className="text-md font-bold text-orange-800 mb-4 flex items-center gap-2 justify-start"><BookOpen size={18} /> 使用守則及須知</h3>
                     <ul className="text-sm text-orange-900/80 space-y-3 pl-6 list-decimal font-medium text-left">
@@ -676,6 +716,7 @@ data.forEach(job => {
                           </td>
                           <td className="p-4 min-w-[250px] max-w-[400px] align-top">
                             {job.submissionType === 'link' && <p className="text-blue-600 font-bold break-all mb-2 hover:underline"><a href={job.fileName} target="_blank" rel="noopener noreferrer">{job.fileName}</a></p>}
+                            {job.submissionType === 'tinkercad' && <p className="text-purple-700 text-xs font-bold flex items-center gap-1.5 mb-3 bg-purple-50 p-2 rounded-lg w-fit border border-purple-200 shadow-sm"><Box size={16}/> Tinkercad 作品：{job.fileName}</p>}
                             {job.submissionType === 'upload' && <p className="text-emerald-700 text-xs font-bold flex items-center gap-1.5 mb-3 bg-emerald-50 p-2 rounded-lg w-fit border border-emerald-200 shadow-sm"><CheckCircle2 size={16}/> 學員回報：已上傳至 Google Drive</p>}
                             {job.attachedImage && <div className="mb-3"><img src={job.attachedImage} alt="User upload" className="max-w-[120px] h-auto rounded-lg border border-stone-200 shadow-sm" /></div>}
                             {job.notes && (
@@ -720,7 +761,12 @@ data.forEach(job => {
               <div className="bg-white rounded-3xl shadow-xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
                 <div className="p-5 sm:p-6 border-b border-stone-100 flex justify-between items-center bg-stone-50">
                   <h3 className="text-xl font-bold text-stone-800 flex items-center gap-2"><Users className="text-amber-500" /> 學員名單管理</h3>
-                  <button onClick={() => setShowStudentModal(false)} className="text-stone-400 hover:text-stone-700 bg-white p-2 rounded-full shadow-sm border border-stone-100"><X size={20}/></button>
+                  <div className="flex items-center gap-2">
+                    <button onClick={handleExportStudentsCSV} className="flex items-center gap-1.5 bg-emerald-600 text-white px-3 py-1.5 rounded-xl text-xs font-bold hover:bg-emerald-700 transition shadow-sm">
+                      <Download size={14} /> 匯出 Excel 備份
+                    </button>
+                    <button onClick={() => setShowStudentModal(false)} className="text-stone-400 hover:text-stone-700 bg-white p-2 rounded-full shadow-sm border border-stone-100"><X size={20}/></button>
+                  </div>
                 </div>
                 
                 <div className="p-5 sm:p-6 flex-1 overflow-y-auto bg-[#FAFAF9]">
