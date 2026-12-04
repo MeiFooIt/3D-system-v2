@@ -419,14 +419,13 @@ export default function App() {
                 {loginMode === 'adminLogin' ? (
                   <>
                     <div>
-                      <label className="block text-sm font-bold text-stone-700 mb-2">職員電郵</label>
+                      <label className="block text-sm font-bold text-stone-700 mb-2">帳號</label>
                       <div className="relative">
                         <Mail size={18} className="absolute left-3 top-3.5 text-stone-400" />
                         <input 
                           type="email"
                           required
                           className="w-full border-2 border-stone-200 rounded-xl py-3 pl-10 pr-4 outline-none focus:border-amber-500 transition"
-                          placeholder="例如: bobby.pk.yau@bgca.org.hk"
                           value={adminEmail}
                           onChange={(e) => setAdminEmail(e.target.value)}
                           autoFocus
@@ -434,14 +433,13 @@ export default function App() {
                       </div>
                     </div>
                     <div>
-                      <label className="block text-sm font-bold text-stone-700 mb-2">職員密碼</label>
+                      <label className="block text-sm font-bold text-stone-700 mb-2">密碼</label>
                       <div className="relative">
                         <Key size={18} className="absolute left-3 top-3.5 text-stone-400" />
                         <input 
                           type="password"
                           required
                           className="w-full border-2 border-stone-200 rounded-xl py-3 pl-10 pr-4 outline-none focus:border-amber-500 transition"
-                          placeholder="請輸入密碼"
                           value={adminPassword}
                           onChange={(e) => setAdminPassword(e.target.value)}
                         />
